@@ -1233,6 +1233,18 @@ fn compute_parameter_encodings(
     // compute the encoding for each parameter value or parameter value segment
     // that is encoded. For continuation segments the encoding from the *0 segment
     // overwrites the continuation segment's encoding, if there is one.
+
+    // Group continuation segments by base name so the inner scan below can use
+    // this cache. RFC 2231 does not allow '*' in an attribute, and a section is
+    // '*0' or '*' followed by a decimal number, so a valid continuation belongs
+    // to exactly one base.
+    let mut continuations: HashMap<&str, Vec<&String>> = HashMap::new();
+    for decode_key in decode_key_list {
+        if let Some((base, _)) = split_continuation_index(decode_key) {
+            continuations.entry(base).or_default().push(decode_key);
+        }
+    }
+
     let mut encodings: HashMap<String, (String, bool)> = HashMap::new();
     for decode_key in decode_key_list {
         if let Some(unwrap_key) = decode_key.strip_suffix("*0") {
@@ -1244,9 +1256,8 @@ fn compute_parameter_encodings(
                 .split('\'')
                 .next()
                 .unwrap_or("");
-            let continuation_prefix = format!("{}*", unwrap_key);
-            for continuation_key in decode_key_list {
-                if continuation_key.starts_with(&continuation_prefix) {
+            if let Some(continuation_keys) = continuations.get(unwrap_key) {
+                for &continuation_key in continuation_keys {
                     // This may (intentionally) overwite encodings previously found for the
                     // continuation segments (which are bogus). In those cases, the flag
                     // in the tuple should get updated from true to false.
@@ -1968,6 +1979,38 @@ mod tests {
         let parsed =
             parse_param_content("application/x-stuff; name*0*=ISO-8859-1''%E9; name*1*=%E8.txt");
         assert_eq!(parsed.params["name"], "\u{E9}\u{E8}.txt");
+    }
+
+    #[test]
+    fn test_parameter_encodings_with_invalid_continuation_suffix() {
+        // RFC 2231 does not allow '*' in an attribute, so `a*0*0*` is not a
+        // valid continuation name. Each `*0` segment is decoded with its own
+        // encoding rather than being matched against every `*0` prefix.
+        let parsed =
+            parse_param_content("text/plain; a*0*=iso-8859-1''%41; a*0*0*=utf-8''%E2%82%AC");
+        assert_eq!(parsed.params["a"], "A");
+        assert_eq!(parsed.params["a*0"], "\u{20AC}");
+
+        // `a*!*` is not a numeric section, so it is not treated as a
+        // continuation of `a*0*`. It is decoded as its own encoded parameter.
+        let parsed = parse_param_content("text/plain; a*0*=utf-8''x; a*!*=iso-8859-1''y");
+        assert_eq!(parsed.params["a"], "x");
+        assert_eq!(parsed.params["a*!"], "y");
+    }
+
+    #[test]
+    fn test_many_distinct_encoded_parameters() {
+        // Each distinct `aN*0*` parameter is decoded independently. This used to
+        // take quadratic time in compute_parameter_encodings.
+        let mut content = String::from("text/plain");
+        for i in 0..500 {
+            content.push_str(&format!("; a{}*0*=utf-8''v{}", i, i));
+        }
+        let parsed = parse_param_content(&content);
+        assert_eq!(parsed.params.len(), 500);
+        for i in 0..500 {
+            assert_eq!(parsed.params[&format!("a{}", i)], format!("v{}", i));
+        }
     }
 
     #[test]
