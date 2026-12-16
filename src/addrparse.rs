@@ -34,6 +34,10 @@ impl fmt::Display for SingleInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(name) = &self.display_name {
             write!(f, r#""{}" <{}>"#, escape(name), self.addr)
+        } else if self.addr.contains(',') {
+            // A comma inside an angle-addr is kept as part of the address.
+            // Emitting it bare would parse back as more than one recipient.
+            write!(f, "<{}>", self.addr)
         } else {
             write!(f, "{}", self.addr)
         }
@@ -1089,6 +1093,16 @@ mod tests {
             addrparse(&tc.to_string()).unwrap(),
             MailAddrList(vec![MailAddr::Single(tc)])
         );
+
+        // A comma inside angle brackets is part of one address. Without
+        // brackets, displaying it bare would reparse as two recipients.
+        let parsed = addrparse("<victim@corp.com, attacker@evil.com>").unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed.to_string(), "<victim@corp.com, attacker@evil.com>");
+        assert_eq!(addrparse(&parsed.to_string()).unwrap(), parsed);
+
+        let tc = SingleInfo::new(None, "victim@corp.com, attacker@evil.com".to_string()).unwrap();
+        assert_eq!(tc.to_string(), "<victim@corp.com, attacker@evil.com>");
 
         let tc =
             SingleInfo::new(Some(r"John \ Doe".to_string()), "john@doe.com".to_string()).unwrap();
