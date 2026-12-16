@@ -143,19 +143,6 @@ fn find_from_u8_line_prefix(line: &[u8], ix_start: usize, key: &[u8]) -> Option<
         return None;
     }
 
-    // A MIME boundary cannot contain a newline. If one does, fall back to the
-    // previous search so behaviour is preserved.
-    if key.contains(&b'\n') {
-        let mut start = ix_start;
-        while let Some(ix) = find_from_u8(line, start, key) {
-            if ix == ix_start || line[ix - 1] == b'\n' {
-                return Some(ix);
-            }
-            start = ix + 1;
-        }
-        return None;
-    }
-
     if line[ix_start..].starts_with(key) {
         return Some(ix_start);
     }
@@ -183,6 +170,22 @@ fn test_find_from_u8_line_prefix() {
         find_from_u8_line_prefix(b"hello\nworld", 0, b"world"),
         Some(6)
     );
+}
+
+#[test]
+fn test_find_from_u8_line_prefix_newline_key() {
+    // A key containing a newline (e.g. from a percent-encoded boundary) is
+    // still only matched at line starts, using the same linear scan.
+    assert_eq!(
+        find_from_u8_line_prefix(b"ab\nab\ncd", 0, b"ab\nc"),
+        Some(3)
+    );
+    assert_eq!(find_from_u8_line_prefix(b"ab\nab\ncd", 0, b"b\nab"), None);
+    assert_eq!(
+        find_from_u8_line_prefix(b"ab\nab\ncd", 0, b"ab\ncd"),
+        Some(3)
+    );
+    assert_eq!(find_from_u8_line_prefix(b"xab\ncd", 0, b"ab\ncd"), None);
 }
 
 impl<'a> MailHeader<'a> {
