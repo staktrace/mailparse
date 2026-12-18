@@ -1597,6 +1597,23 @@ mod tests {
     }
 
     #[test]
+    fn test_many_unterminated_encoded_word_starts() {
+        // A header with many "=?" starts and no "?=" used to rescan the rest of
+        // the line for a terminator at every start, which was quadratic.
+        let value = "=? ".repeat(4000);
+        let raw = format!("Subject: {}\n\n", value);
+        let (parsed, _) = parse_header(raw.as_bytes()).unwrap();
+        assert_eq!(parsed.get_value(), value);
+
+        // An unterminated "=?" does not stop a later line from being decoded,
+        // and "?=" not followed by a boundary is not a terminator.
+        let (parsed, _) = parse_header(b"Subject: =?a ?=x =?b\n =?utf-8?q?c?=").unwrap();
+        assert_eq!(parsed.get_value(), "=?a ?=x =?b c");
+        let (parsed, _) = parse_header(b"Subject: =?utf-8?q?a?= =?b\n =?utf-8?q?c?= =?d").unwrap();
+        assert_eq!(parsed.get_value(), "a =?b c =?d");
+    }
+
+    #[test]
     fn parse_multiple_headers() {
         let (parsed, _) = parse_headers(b"Key: Value\nTwo: Second").unwrap();
         assert_eq!(parsed.len(), 2);

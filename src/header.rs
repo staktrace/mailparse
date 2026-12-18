@@ -90,6 +90,10 @@ fn tokenize_header_line(line: &str) -> Vec<HeaderToken<'_>> {
 
     let mut result = Vec::new();
     let mut ix_search = 0;
+    // Set once a search for "?=" reaches the end of the line without finding a
+    // terminator at a boundary. No later "=?" on this line can find one either,
+    // so skip the search and avoid rescanning the rest of the line each time.
+    let mut no_terminator_left = false;
     loop {
         match find_from(line, ix_search, "=?") {
             Some(v) => {
@@ -102,7 +106,12 @@ fn tokenize_header_line(line: &str) -> Vec<HeaderToken<'_>> {
                 result.push(maybe_whitespace(&line[ix_search..ix_begin - 2]));
                 let mut ix_end_search = ix_begin;
                 loop {
-                    match find_from(line, ix_end_search, "?=") {
+                    let ix_terminator = if no_terminator_left {
+                        None
+                    } else {
+                        find_from(line, ix_end_search, "?=")
+                    };
+                    match ix_terminator {
                         Some(ix_end) => {
                             if !is_boundary(line, ix_end.checked_add(2)) {
                                 ix_end_search = ix_end + 2;
@@ -117,6 +126,7 @@ fn tokenize_header_line(line: &str) -> Vec<HeaderToken<'_>> {
                             ix_search = ix_end;
                         }
                         None => {
+                            no_terminator_left = true;
                             result.push(HeaderToken::Text("=?"));
                             ix_search = ix_begin - 2;
                         }
