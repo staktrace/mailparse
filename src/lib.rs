@@ -1005,7 +1005,9 @@ fn parse_subparts<'a>(
     depth: u8,
 ) -> Result<(Vec<ParsedMail<'a>>, &'a [u8]), MailParseError> {
     if raw_data.len() > ix_body && ctype.mimetype.starts_with("multipart") {
-        if let Some(boundary) = ctype.params.get("boundary") {
+        // RFC 2046 section 5.1.1: a boundary cannot contain a newline. Ignore
+        // such boundaries so the line-start search stays linear (issue #164).
+        if let Some(boundary) = ctype.params.get("boundary").filter(|b| !b.contains('\n')) {
             let boundary = String::from("--") + boundary;
             let in_multipart_digest = ctype.mimetype == "multipart/digest";
             let (subparts, ix_body_end) =
@@ -1810,6 +1812,33 @@ mod tests {
         let mail = parse_mail(b"Content-Type: text/plain; charset=UTF-7\r\n\r\n+JgM-").unwrap();
         assert_eq!(mail.get_body_raw().unwrap(), b"+JgM-");
         assert_eq!(mail.get_body().unwrap(), "\u{2603}");
+    }
+
+    #[test]
+    fn test_boundary_containing_newline_is_ignored() {
+        // Issue #164: treat a boundary containing a newline as missing.
+        let body = "--a\nb\n\nhello\n--a\nb--\n";
+        for boundary_param in [
+            "boundary*=utf-8''a%0Ab",
+            "boundary*0*=utf-8''a%0A; boundary*1=b",
+            "boundary=\"=?utf-8?Q?a=0Ab?=\"",
+        ] {
+            for body in [body, "nothing here\n"] {
+                let email = format!("Content-Type: multipart/mixed; {boundary_param}\n\n{body}");
+                let mail = parse_mail(email.as_bytes()).unwrap();
+                assert!(mail.subparts.is_empty());
+                assert_eq!(mail.get_body_raw().unwrap(), body.as_bytes());
+            }
+        }
+
+        let email = format!(
+            "Content-Type: multipart/mixed; boundary=outer\n\n--outer\n\
+             Content-Type: multipart/mixed; boundary*=utf-8''a%0Ab\n\n{body}\n--outer--\n"
+        );
+        let mail = parse_mail(email.as_bytes()).unwrap();
+        assert_eq!(mail.subparts.len(), 1);
+        assert!(mail.subparts[0].subparts.is_empty());
+        assert_eq!(mail.subparts[0].get_body_raw().unwrap(), body.as_bytes());
     }
 
     #[test]
