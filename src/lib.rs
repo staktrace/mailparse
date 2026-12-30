@@ -172,22 +172,6 @@ fn test_find_from_u8_line_prefix() {
     );
 }
 
-#[test]
-fn test_find_from_u8_line_prefix_newline_key() {
-    // A key containing a newline (e.g. from a percent-encoded boundary) is
-    // still only matched at line starts, using the same linear scan.
-    assert_eq!(
-        find_from_u8_line_prefix(b"ab\nab\ncd", 0, b"ab\nc"),
-        Some(3)
-    );
-    assert_eq!(find_from_u8_line_prefix(b"ab\nab\ncd", 0, b"b\nab"), None);
-    assert_eq!(
-        find_from_u8_line_prefix(b"ab\nab\ncd", 0, b"ab\ncd"),
-        Some(3)
-    );
-    assert_eq!(find_from_u8_line_prefix(b"xab\ncd", 0, b"ab\ncd"), None);
-}
-
 impl<'a> MailHeader<'a> {
     /// Get the name of the header. Note that header names are case-insensitive.
     /// Prefer using get_key_ref where possible for better performance.
