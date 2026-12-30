@@ -852,30 +852,21 @@ impl<'a> ParsedMail<'a> {
     /// this ParsedMail instance. The first item returned will be this
     /// ParsedMail itself.
     pub fn parts(&'a self) -> PartsIterator<'a> {
-        PartsIterator {
-            parts: vec![self],
-            index: 0,
-        }
+        PartsIterator { stack: vec![self] }
     }
 }
 
 pub struct PartsIterator<'a> {
-    parts: Vec<&'a ParsedMail<'a>>,
-    index: usize,
+    // Parts yet to be visited, in reverse pre-order, so the next one is on top.
+    stack: Vec<&'a ParsedMail<'a>>,
 }
 
 impl<'a> Iterator for PartsIterator<'a> {
     type Item = &'a ParsedMail<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.parts.len() {
-            return None;
-        }
-
-        let cur = self.parts[self.index];
-        self.index += 1;
-        self.parts
-            .splice(self.index..self.index, cur.subparts.iter());
+        let cur = self.stack.pop()?;
+        self.stack.extend(cur.subparts.iter().rev());
         Some(cur)
     }
 }
@@ -2450,6 +2441,34 @@ mod tests {
         let mut parts = mail.parts();
         assert_eq!(parts.next().unwrap().ctype.mimetype, "text/plain");
         assert!(parts.next().is_none());
+    }
+
+    #[test]
+    fn test_parts_iterator_many_nested_siblings() {
+        // Each sibling is itself a multipart containing two nested parts.
+        // Iterating should still visit the tree in depth-first pre-order.
+        let mut raw = String::from("Content-Type: multipart/mixed; boundary=\"outer\"\n\n");
+        let mut expected = vec!["root".to_string()];
+        for i in 0..200 {
+            raw += &format!(
+                "--outer\nContent-Type: multipart/alternative; boundary=\"inner{}\"\nX-Id: middle{}\n\n\
+                 --inner{}\nX-Id: first{}\n\n\none\n\
+                 --inner{}\nX-Id: second{}\n\n\ntwo\n\
+                 --inner{}--\n",
+                i, i, i, i, i, i, i
+            );
+            expected.push(format!("middle{}", i));
+            expected.push(format!("first{}", i));
+            expected.push(format!("second{}", i));
+        }
+        raw += "--outer--\n";
+        let raw = "X-Id: root\n".to_string() + &raw;
+        let mail = parse_mail(raw.as_bytes()).unwrap();
+        let actual: Vec<String> = mail
+            .parts()
+            .map(|p| p.headers.get_first_value("X-Id").unwrap())
+            .collect();
+        assert_eq!(actual, expected);
     }
 
     #[test]
