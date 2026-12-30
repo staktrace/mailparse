@@ -315,6 +315,9 @@ fn addrparse_inner(
     let mut addr = None;
     let mut post_quote_ws = None;
     let mut comment_return = None;
+    // Whether the current unquoted address contains '@'. Tracking this avoids
+    // rescanning the whole address each time a ':' is encountered.
+    let mut unquoted_has_at = false;
 
     loop {
         match state {
@@ -343,6 +346,7 @@ fn addrparse_inner(
                             state = AddrParseState::Unquoted;
                             addr = Some(String::new());
                             addr.as_mut().unwrap().push(c);
+                            unquoted_has_at = c == '@';
                         }
                     }
                     HeaderTokenItem::Whitespace(_) => {
@@ -597,7 +601,7 @@ fn addrparse_inner(
                             // Technically not valid, but occurs in real-world corpus, so handle it gracefully
                             state = AddrParseState::Initial;
                             addr = None;
-                        } else if c == ':' && !addr.as_ref().is_some_and(|s| s.contains('@')) {
+                        } else if c == ':' && !unquoted_has_at {
                             if in_group {
                                 return Err(MailParseError::Generic(
                                     "Found unexpected nested group",
@@ -624,6 +628,7 @@ fn addrparse_inner(
                             state = AddrParseState::Comment;
                         } else {
                             addr.as_mut().unwrap().push(c);
+                            unquoted_has_at |= c == '@';
                         }
                     }
                     HeaderTokenItem::Whitespace(ws) => {
@@ -1240,6 +1245,50 @@ mod tests {
         ]);
         assert_eq!(tc.count_addrs(), 0);
         assert_eq!(tc.extract_single_info(), None);
+    }
+
+    #[test]
+    fn parse_colons_in_addresses() {
+        // Once an '@' has been seen, a ':' is part of the address rather than
+        // the start of a group.
+        let addr = "user@".to_string() + &"a:".repeat(2000);
+        assert_eq!(
+            addrparse(&addr).unwrap(),
+            MailAddrList(vec![MailAddr::Single(
+                SingleInfo::new(None, addr.clone()).unwrap()
+            )])
+        );
+        let (parsed, _) = crate::parse_header(b"To: user@exa\r\n mple.com(comment):x\r\n").unwrap();
+        assert_eq!(
+            addrparse_header(&parsed).unwrap(),
+            MailAddrList(vec![MailAddr::Single(
+                SingleInfo::new(None, "user@exa mple.com:x".to_string()).unwrap()
+            )])
+        );
+
+        // A previous address containing '@' doesn't stop a later ':' from
+        // starting a group.
+        assert_eq!(
+            addrparse("a@b:c, d@e, group: f@g;").unwrap(),
+            MailAddrList(vec![
+                MailAddr::Single(SingleInfo::new(None, "a@b:c".to_string()).unwrap()),
+                MailAddr::Single(SingleInfo::new(None, "d@e".to_string()).unwrap()),
+                MailAddr::Group(GroupInfo::new(
+                    "group".to_string(),
+                    vec![SingleInfo::new(None, "f@g".to_string()).unwrap()],
+                )),
+            ])
+        );
+        assert_eq!(
+            addrparse("a@b; group: c@d;").unwrap(),
+            MailAddrList(vec![
+                MailAddr::Single(SingleInfo::new(None, "a@b".to_string()).unwrap()),
+                MailAddr::Group(GroupInfo::new(
+                    "group".to_string(),
+                    vec![SingleInfo::new(None, "c@d".to_string()).unwrap()],
+                )),
+            ])
+        );
     }
 
     #[test]
